@@ -2,6 +2,7 @@ import React, { useState, useId } from "react";
 import { SubscriptionPanel } from "./SubscriptionPanel";
 import { ReminderPanel } from "./ReminderPanel";
 import { SupportPanel } from "./SupportPanel";
+import { SecurityPanel } from "./SecurityPanel";
 import { useAuth } from "../context/AuthContext";
 import { useData } from "../context/DataContext";
 import { TelehealthPanel } from "./TelehealthPanel";
@@ -116,6 +117,7 @@ export function ClinicWorkspace() {
         "Urgent care",
         "Reminders",
         "Support",
+        ...(currentUser?.role === "SUPER_ADMIN" ? ["Security"] : []),
         "Telemedicine",
         ...(hasPermission("staff:invite") ? ["Staff", "Subscription"] : []),
         "Account",
@@ -187,6 +189,7 @@ export function ClinicWorkspace() {
         {tab === "Telemedicine" && <TelehealthPanel />}
         {tab === "Reminders" && !isPetOwner && <ReminderPanel />}
         {tab === "Support" && <SupportPanel />}
+        {tab === "Security" && currentUser?.role === "SUPER_ADMIN" && <SecurityPanel />}
         {tab === "Today" && (
           <>
             <h2 className="text-2xl font-bold">Clinic overview</h2>
