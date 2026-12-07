@@ -13,15 +13,15 @@
     "db:migrate": "node --import tsx scripts/migrate.ts",
     "db:provision": "node --import tsx scripts/provision.ts",
     "test:e2e": "playwright test",
-    "verify": "npm run build && npm run test:serverless && npm run test:billing && npm run test:e2e",
+    "verify": "npm run build && npm run test:api && npm run test:support && npm run test:security && npm run test:billing && npm run test:e2e",
     "test:billing": "node --import tsx --test tests/billing.test.ts",
-    "test:serverless": "node --test tests/serverless.test.mjs"
+    "test:api": "node --test tests/api.test.mjs",
+    "test:support": "node --import tsx --test tests/support.test.ts",
+    "test:security": "node --import tsx --test tests/security-agent.test.ts"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.5.8",
     "@tailwindcss/vite": "^4.1.14",
-    "@vercel/analytics": "^2.0.1",
-    "@vercel/speed-insights": "^2.0.0",
     "@vitejs/plugin-react": "^5.0.4",
     "canvas-confetti": "^1.9.4",
     "dotenv": "^17.2.3",
@@ -33,7 +33,9 @@
     "react-dom": "^19.0.1",
     "stripe": "^22.6.2",
     "vite": "^6.2.3",
-    "zod": "^4.6.5"
+    "zod": "^4.6.5",
+    "@vercel/analytics": "^2.0.1",
+    "@vercel/speed-insights": "^2.0.0"
   },
   "devDependencies": {
     "@playwright/test": "^1.63.0",
