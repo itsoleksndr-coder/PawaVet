@@ -53,11 +53,10 @@ export function SubscriptionPanel({ owner = false }: { owner?: boolean }) {
         ${owner ? "4.99" : "250"} <span className="text-base font-normal">USD / {owner ? "owner" : "clinic"} / month</span>
       </p>
       <p>
-        {owner ? "Subscription for your linked pet-owner account. " : "Staff access, patient records, appointments and staff-reviewed urgent intake. "}Renews monthly until cancelled through Manage subscription.
+        {owner ? "PawaVet Plus: personal care calendar for each pet, track completed tasks and organize wellness dates. " : "Staff access, patient records, appointments and staff-reviewed urgent intake. "}Renews monthly until cancelled through Manage subscription.
       </p>
       <p className="text-sm text-slate-400">
-        Email delivery, AI assistance, telemedicine and collection of patient
-        payments are not included in this release.
+        {owner ? "Veterinary visits, emergency treatment, telemedicine consultations and automatic message delivery are not included in the price. Basic pet profiles remain free." : "Email delivery, AI assistance, telemedicine and collection of patient payments are not included in this release."}
       </p>
       {error && (
         <p role="alert" className="text-rose-300">
