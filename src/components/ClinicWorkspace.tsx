@@ -1,4 +1,5 @@
 import React, { useState, useId } from "react";
+import { OwnerCarePanel } from "./OwnerCarePanel";
 import { SubscriptionPanel } from "./SubscriptionPanel";
 import { ReminderPanel } from "./ReminderPanel";
 import { SupportPanel } from "./SupportPanel";
@@ -107,7 +108,8 @@ export function ClinicWorkspace() {
       ))}
     </select>
   );
-  const tabs = isPetOwner
+  const personal = Boolean(currentUser?.personalWorkspace);
+  const tabs = personal ? ["Today","Patients","Care plan","Subscription","Support","Account"] : isPetOwner
     ? ["Today", "Patients", "Appointments", "Urgent care", "Support", "Telemedicine", "Subscription", "Account"]
     : [
         "Today",
@@ -185,6 +187,7 @@ export function ClinicWorkspace() {
             {message}
           </p>
         )}
+        {tab === "Care plan" && isPetOwner && <OwnerCarePanel />}
         {tab === "Subscription" && <SubscriptionPanel owner={isPetOwner} />}
         {tab === "Telemedicine" && <TelehealthPanel />}
         {tab === "Reminders" && !isPetOwner && <ReminderPanel />}
@@ -192,7 +195,7 @@ export function ClinicWorkspace() {
         {tab === "Security" && currentUser?.role === "SUPER_ADMIN" && <SecurityPanel />}
         {tab === "Today" && (
           <>
-            <h2 className="text-2xl font-bold">Clinic overview</h2>
+            <h2 className="text-2xl font-bold">{personal ? "My pets" : "Clinic overview"}</h2>
             <div className="grid sm:grid-cols-3 gap-4">
               {[
                 ["Patients", pets.length],
@@ -209,18 +212,23 @@ export function ClinicWorkspace() {
               ))}
             </div>
             <p className="text-slate-300">
-              Start with Patients to register an owner and pet, then schedule a
-              visit and save its clinical record. Urgent requests require clinic
-              review.
+              {personal ? "Add your pets to your private workspace. This is not a veterinary clinic and does not dispatch urgent requests. Contact a veterinarian directly for emergencies." : "Start with Patients to register an owner and pet, then schedule a visit and save its clinical record. Urgent requests require clinic review."}
             </p>
             <p className="text-sm text-amber-300">
-              Outbound reminders and AI support require provider credentials and an enabled Railway worker. Telemedicine requires the approved room provider configuration.
+              Outbound reminders and AI support require provider credentials and an enabled background worker. Telemedicine requires the approved room provider configuration.
             </p>
           </>
         )}
         {tab === "Patients" && (
           <>
             <h2 className="text-2xl font-bold">Patients and owners</h2>
+            {personal && <form className={panel} aria-label="Register personal pet" onSubmit={e=>void submit(e,"/api/owner/pets",f=>({name:text(f,"name"),species:text(f,"species"),breed:text(f,"breed")}))}>
+              <h3 className="font-bold">Add my pet</h3>
+              <Field label="Pet name"><input name="name" required className={field}/></Field>
+              <Field label="Species"><select name="species" className={field}>{["dog","cat","bird","rabbit","reptile","other"].map(s=><option key={s}>{s}</option>)}</select></Field>
+              <Field label="Breed"><input name="breed" className={field}/></Field>
+              <button disabled={busy} className={button}>Save pet</button>
+            </form>}
             {hasPermission("pets:create") && (
               <div className="grid md:grid-cols-2 gap-5">
                 <form
@@ -315,7 +323,7 @@ export function ClinicWorkspace() {
               </div>
             )}
             <div className="grid sm:grid-cols-2 gap-3">
-              {petOwners.map(owner => (
+              {!personal && petOwners.map(owner => (
                 <form key={owner.id} aria-label={"Reminder consent for " + owner.name} className={panel}
                   onSubmit={(e) => { e.preventDefault(); const f=e.currentTarget;
                     void act(() => mutate("/api/owners/" + owner.id + "/reminder-preferences","PATCH",{
