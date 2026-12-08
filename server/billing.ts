@@ -42,12 +42,21 @@ function safeWebUrl(value: string | undefined) {
     return null;
   }
 }
-export function billingConfigured() {
+type Scope = { table: "clinic_billing" | "owner_billing"; key: "clinic_id" | "user_id"; id: string; priceId: string | undefined; cents: number; metadata: Record<string,string> };
+function scope(user: User): Scope {
+  if (user.role === "PET_OWNER") {
+    if (!user.ownerId || !user.clinicId) throw new BillingError(403, "Owner account is not linked.");
+    return { table:"owner_billing", key:"user_id", id:user.id, priceId:process.env.STRIPE_OWNER_PRICE_ID, cents:499, metadata:{ ownerUserId:user.id, clinicId:user.clinicId } };
+  }
+  if (!user.clinicId) throw new BillingError(403, "Clinic account required.");
+  return { table:"clinic_billing", key:"clinic_id", id:user.clinicId, priceId:process.env.STRIPE_PRICE_ID, cents:25000, metadata:{ clinicId:user.clinicId } };
+}
+export function billingConfigured(owner = false) {
   const mode = process.env.STRIPE_BILLING_MODE;
   const base = !!(
     process.env.STRIPE_SECRET_KEY &&
     new RegExp(`^[sr]k_${mode}_`).test(process.env.STRIPE_SECRET_KEY) &&
-    process.env.STRIPE_PRICE_ID &&
+    (owner ? process.env.STRIPE_OWNER_PRICE_ID : process.env.STRIPE_PRICE_ID) &&
     process.env.STRIPE_WEBHOOK_SECRET &&
     process.env.APP_URL &&
     ["test", "live"].includes(mode || "")
@@ -96,20 +105,21 @@ export async function billingRow(tx: Sql, clinicId: string) {
   ).rows[0];
 }
 export async function billingStatus(user: User) {
+  const s = scope(user);
   const row = (
     await (
       await db()
-    ).query<BillingRow>("SELECT * FROM clinic_billing WHERE clinic_id=$1", [
-      user.clinicId,
+    ).query<BillingRow>(`SELECT * FROM ${s.table} WHERE ${s.key}=$1`, [
+      s.id,
     ])
   ).rows[0];
   return {
-    configured: billingConfigured(),
+    configured: billingConfigured(user.role === "PET_OWNER"),
     termsUrl: safeWebUrl(process.env.TERMS_URL),
     privacyUrl: safeWebUrl(process.env.PRIVACY_URL),
     supportEmail: process.env.SUPPORT_EMAIL || null,
     mode: process.env.STRIPE_BILLING_MODE || "unconfigured",
-    price: 250,
+    price: s.cents / 100,
     currency: "USD",
     interval: "month",
     status: row?.status || "not_subscribed",
@@ -134,8 +144,9 @@ export async function requireSubscription(clinicId: string, tx: Sql) {
       "An active clinic subscription is required for new changes. Existing records remain readable.",
     );
 }
-function configuration() {
-  if (!billingConfigured())
+function configuration(user: User) {
+  const s = scope(user);
+  if (!billingConfigured(user.role === "PET_OWNER"))
     throw new BillingError(503, "Subscription billing is not configured.");
   const origin = new URL(process.env.APP_URL!).origin;
   if (process.env.STRIPE_BILLING_MODE === "live") {
@@ -152,32 +163,32 @@ function configuration() {
         "Live billing setup and launch review are incomplete.",
       );
   }
-  return { origin, priceId: process.env.STRIPE_PRICE_ID! };
+  return { origin, priceId: s.priceId!, s };
 }
 export async function checkout(user: User, client = stripeClient()) {
-  const { origin, priceId } = configuration();
+  const { origin, priceId, s } = configuration(user);
   const price = await client.prices.retrieve(priceId);
   if (
     !price.active ||
     price.currency !== "usd" ||
-    price.unit_amount !== 25000 ||
+    price.unit_amount !== s.cents ||
     price.recurring?.interval !== "month" ||
     price.recurring.interval_count !== 1 ||
     price.livemode !== (process.env.STRIPE_BILLING_MODE === "live")
   )
     throw new BillingError(
       503,
-      "The configured price must be an active $250 USD monthly price in the correct Stripe mode.",
+      "The configured price must match the monthly plan and Stripe mode.",
     );
   // Persist the attempt before any Stripe side effect; a lost response reuses the same key.
   await (
     await db()
   ).query(
-    "INSERT INTO clinic_billing(clinic_id,attempt) VALUES($1,$2) ON CONFLICT(clinic_id) DO NOTHING",
-    [user.clinicId, randomUUID()],
+    `INSERT INTO ${s.table}(${s.key},attempt) VALUES($1,$2) ON CONFLICT(${s.key}) DO NOTHING`,
+    [s.id, randomUUID()],
   );
   return (await db()).transaction(async (tx) => {
-    const row = await billingRow(tx, user.clinicId!);
+    const row = (await tx.query<BillingRow>(`SELECT * FROM ${s.table} WHERE ${s.key}=$1 FOR UPDATE`, [s.id])).rows[0];
     if (row.subscription_id) {
       const existing = await client.subscriptions.retrieve(row.subscription_id);
       if (!["canceled", "incomplete_expired"].includes(existing.status))
@@ -197,8 +208,8 @@ export async function checkout(user: User, client = stripeClient()) {
         );
       row.attempt = `renew-${row.checkout_id}`;
       await tx.query(
-        "UPDATE clinic_billing SET attempt=$1 WHERE clinic_id=$2",
-        [row.attempt, user.clinicId],
+        `UPDATE ${s.table} SET attempt=$1 WHERE ${s.key}=$2`,
+        [row.attempt, s.id],
       );
     }
     if (!row.customer_id) {
@@ -206,14 +217,14 @@ export async function checkout(user: User, client = stripeClient()) {
         {
           email: user.email,
           name: user.name,
-          metadata: { clinicId: user.clinicId! },
+          metadata: s.metadata,
         },
-        { idempotencyKey: `pawavet-customer-${user.clinicId}` },
+        { idempotencyKey: (s.key === "clinic_id" ? `pawavet-customer-${s.id}` : `pawavet-owner-customer-${s.id}`) },
       );
       row.customer_id = customer.id;
       await tx.query(
-        "UPDATE clinic_billing SET customer_id=$1 WHERE clinic_id=$2",
-        [customer.id, user.clinicId],
+        `UPDATE ${s.table} SET customer_id=$1 WHERE ${s.key}=$2`,
+        [customer.id, s.id],
       );
     }
     const session = await client.checkout.sessions.create(
@@ -221,11 +232,11 @@ export async function checkout(user: User, client = stripeClient()) {
         mode: "subscription",
         customer: row.customer_id,
         line_items: [{ price: priceId, quantity: 1 }],
-        client_reference_id: user.clinicId,
-        metadata: { clinicId: user.clinicId! },
-        subscription_data: { metadata: { clinicId: user.clinicId! } },
+        client_reference_id: s.id,
+        metadata: s.metadata,
+        subscription_data: { metadata: s.metadata },
         integration_identifier:
-          "pawavet_clinic_billing_" +
+          "pawavet_subscription_" +
           Array.from(
             createHash("sha256").update(row.attempt).digest().subarray(0, 8),
             (byte) => String.fromCharCode(97 + (byte % 26)),
@@ -238,14 +249,14 @@ export async function checkout(user: User, client = stripeClient()) {
     if (!session.url)
       throw new BillingError(502, "Checkout did not return a payment page.");
     await tx.query(
-      "UPDATE clinic_billing SET checkout_id=$1,checkout_url=$2,checkout_expires=$3 WHERE clinic_id=$4",
-      [session.id, session.url, session.expires_at, user.clinicId],
+      `UPDATE ${s.table} SET checkout_id=$1,checkout_url=$2,checkout_expires=$3 WHERE ${s.key}=$4`,
+      [session.id, session.url, session.expires_at, s.id],
     );
     return { url: session.url };
   });
 }
 export async function portal(user: User, client = stripeClient()) {
-  const { origin } = configuration();
+  const { origin, s } = configuration(user);
   const row = (
     await (
       await db()
@@ -256,7 +267,7 @@ export async function portal(user: User, client = stripeClient()) {
   if (!row?.customer_id)
     throw new BillingError(
       409,
-      "No billing account exists for this clinic yet.",
+      "No billing account exists yet.",
     );
   const session = await client.billingPortal.sessions.create({
     customer: row.customer_id,
@@ -310,16 +321,15 @@ export async function reconcileEvent(
     const sub = await client.subscriptions.retrieve(id);
     const customer =
       typeof sub.customer === "string" ? sub.customer : sub.customer.id;
-    const row = (
-      await tx.query<BillingRow>(
-        "SELECT * FROM clinic_billing WHERE customer_id=$1 FOR UPDATE",
-        [customer],
-      )
-    ).rows[0];
+    const ownerRow = (await tx.query<BillingRow & {user_id:string}>("SELECT * FROM owner_billing WHERE customer_id=$1 FOR UPDATE", [customer])).rows[0];
+    const row = ownerRow || (await tx.query<BillingRow>("SELECT * FROM clinic_billing WHERE customer_id=$1 FOR UPDATE", [customer])).rows[0];
+    const table = ownerRow ? "owner_billing" : "clinic_billing";
+    const key = ownerRow ? "user_id" : "clinic_id";
+    const accountId = ownerRow ? ownerRow.user_id : row?.clinic_id;
     if (!row) return; // Not a subscription created for a PawaVet clinic.
     // Read latest after acquiring the clinic lock: old/reordered events cannot restore stale access.
     const current = await client.subscriptions.retrieve(id);
-    if (current.metadata.clinicId !== row.clinic_id)
+    if (ownerRow ? current.metadata.ownerUserId !== ownerRow.user_id : current.metadata.clinicId !== row.clinic_id || !!current.metadata.ownerUserId)
       throw new BillingError(400, "Subscription clinic mismatch.");
     if (row.subscription_id && row.subscription_id !== current.id) {
       const old = await client.subscriptions.retrieve(row.subscription_id);
@@ -333,17 +343,17 @@ export async function reconcileEvent(
     const item = current.items.data[0];
     const valid =
       current.items.data.length === 1 &&
-      item?.price.id === process.env.STRIPE_PRICE_ID &&
+      item?.price.id === (ownerRow ? process.env.STRIPE_OWNER_PRICE_ID : process.env.STRIPE_PRICE_ID) &&
       item.quantity === 1;
     const period = valid ? item.current_period_end : 0;
     await tx.query(
-      "UPDATE clinic_billing SET subscription_id=$1,status=$2,paid_until=$3,cancel_at_period_end=$4,checkout_id=NULL,checkout_url=NULL,checkout_expires=NULL WHERE clinic_id=$5",
+      `UPDATE ${table} SET subscription_id=$1,status=$2,paid_until=$3,cancel_at_period_end=$4,checkout_id=NULL,checkout_url=NULL,checkout_expires=NULL WHERE ${key}=$5`,
       [
         current.id,
         valid ? current.status : "invalid_plan",
         period ? new Date(period * 1000).toISOString() : null,
         current.cancel_at_period_end,
-        row.clinic_id,
+        accountId,
       ],
     );
   });
