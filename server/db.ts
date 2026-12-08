@@ -86,6 +86,12 @@ export async function migrate() {
       `CREATE TABLE IF NOT EXISTS login_limits (key text PRIMARY KEY, attempts integer NOT NULL, reset_at timestamptz NOT NULL)`,
     );
     await tx.query(
+      `CREATE TABLE IF NOT EXISTS owner_registrations (email text PRIMARY KEY,token_hash text UNIQUE NOT NULL,expires_at timestamptz NOT NULL)`,
+    );
+    await tx.query(
+      `CREATE TABLE IF NOT EXISTS owner_care_tasks (id text PRIMARY KEY,user_id text NOT NULL REFERENCES users(id),pet_id text NOT NULL,title text NOT NULL,due_date date NOT NULL,completed boolean NOT NULL DEFAULT false)`,
+    );
+    await tx.query(
       `CREATE TABLE IF NOT EXISTS password_resets (user_id text PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, token_hash text UNIQUE NOT NULL, expires_at timestamptz NOT NULL, created_at timestamptz NOT NULL DEFAULT now())`,
     );
     await tx.query(
