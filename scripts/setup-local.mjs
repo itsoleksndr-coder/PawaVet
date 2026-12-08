@@ -25,7 +25,9 @@ const key = randomBytes(32).toString("base64");
 const password = randomBytes(24).toString("base64url");
 const settings = {
   NODE_ENV: "development",
+  OWNER_SIGNUP_LOCAL_TEST: "true",
   DATABASE_URL: "",
+  APP_URL: process.env.PAWAVET_PREVIEW_ORIGIN || "http://localhost:3000",
   LOCAL_DATABASE_PATH: ".local-db",
   MFA_ENCRYPTION_KEY: key,
   BILLING_ENFORCED: "false",

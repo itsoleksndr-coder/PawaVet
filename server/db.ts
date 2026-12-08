@@ -77,10 +77,19 @@ export async function migrate() {
       `CREATE TABLE IF NOT EXISTS users (id text PRIMARY KEY, email text UNIQUE NOT NULL, password_hash text NOT NULL, clinic_id text NOT NULL REFERENCES clinics(id), profile jsonb NOT NULL)`,
     );
     await tx.query(
+      `CREATE TABLE IF NOT EXISTS owner_billing (user_id text PRIMARY KEY REFERENCES users(id),customer_id text UNIQUE,subscription_id text UNIQUE,status text NOT NULL DEFAULT 'not_subscribed',paid_until timestamptz,cancel_at_period_end boolean NOT NULL DEFAULT false,checkout_id text,checkout_url text,checkout_expires bigint,attempt text NOT NULL)`,
+    );
+    await tx.query(
       `CREATE TABLE IF NOT EXISTS sessions (token_hash text PRIMARY KEY, user_id text NOT NULL REFERENCES users(id), expires_at timestamptz NOT NULL, created_at timestamptz NOT NULL DEFAULT now())`,
     );
     await tx.query(
       `CREATE TABLE IF NOT EXISTS login_limits (key text PRIMARY KEY, attempts integer NOT NULL, reset_at timestamptz NOT NULL)`,
+    );
+    await tx.query(
+      `CREATE TABLE IF NOT EXISTS owner_registrations (email text PRIMARY KEY,token_hash text UNIQUE NOT NULL,expires_at timestamptz NOT NULL)`,
+    );
+    await tx.query(
+      `CREATE TABLE IF NOT EXISTS owner_care_tasks (id text PRIMARY KEY,user_id text NOT NULL REFERENCES users(id),pet_id text NOT NULL,title text NOT NULL,due_date date NOT NULL,completed boolean NOT NULL DEFAULT false)`,
     );
     await tx.query(
       `CREATE TABLE IF NOT EXISTS password_resets (user_id text PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, token_hash text UNIQUE NOT NULL, expires_at timestamptz NOT NULL, created_at timestamptz NOT NULL DEFAULT now())`,
