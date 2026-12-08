@@ -12,7 +12,7 @@ export function AuthModal({
   defaultTab?: string;
 }) {
   const { login } = useAuth();
-  const [registerToken,setRegisterToken] = useState(() => new URLSearchParams(window.location.hash.slice(1)).get("ownerRegister") || "");
+  const [registerToken,setRegisterToken] = useState(() => { const value=new URLSearchParams(window.location.hash.slice(1)).get("ownerRegister") || ""; if(value)window.history.replaceState({},"",window.location.pathname); return value; });
   const [name,setName] = useState("");
   const [resetToken] = useState(() => {
     const value = new URLSearchParams(window.location.hash.slice(1)).get("reset") || new URLSearchParams(window.location.search).get("reset") || "";
@@ -85,7 +85,7 @@ export function AuthModal({
         }}
       >
         <p className="text-teal-400 font-bold">PawaVet · Puerto Rico</p>
-        <h1 className="text-2xl font-bold">{view === "login" ? "Sign in to PawaVet" : view === "register" ? "Create pet-owner account" : view === "confirm" ? "Complete your registration" : view === "request" ? "Reset your password" : "Choose a new password"}</h1>
+        <h1 className="text-2xl font-bold">{view === "login" ? "Sign in to your clinic" : view === "register" ? "Create pet-owner account" : view === "confirm" ? "Complete your registration" : view === "request" ? "Reset your password" : "Choose a new password"}</h1>
         <p className="text-sm text-slate-400">
           {view === "login" ? (step === "password" ? "Sign in with your clinic or personal owner account." : "Every account needs an authenticator code.") : view === "request" ? "Enter your account email to request a one-time link valid for 30 minutes." : view === "register" ? "Create your own private pet workspace. No clinic approval required." : "This link can be used only once and expires after 30 minutes."}
         </p>
