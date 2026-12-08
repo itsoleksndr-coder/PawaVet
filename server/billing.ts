@@ -127,7 +127,7 @@ export async function billingStatus(user: User) {
     paidUntil: row?.paid_until || null,
     cancelAtPeriodEnd: row?.cancel_at_period_end || false,
     hasCustomer: !!row?.customer_id,
-    enforced: process.env.BILLING_ENFORCED === "true",
+    enforced: user.role !== "PET_OWNER" && process.env.BILLING_ENFORCED === "true",
   };
 }
 export async function requireSubscription(clinicId: string, tx: Sql) {
@@ -194,7 +194,7 @@ export async function checkout(user: User, client = stripeClient()) {
       if (!["canceled", "incomplete_expired"].includes(existing.status))
         throw new BillingError(
           409,
-          "This clinic already has a subscription. Use Manage subscription.",
+          "This account already has a subscription. Use Manage subscription.",
         );
     }
     if (row.checkout_id) {
@@ -211,6 +211,10 @@ export async function checkout(user: User, client = stripeClient()) {
         `UPDATE ${s.table} SET attempt=$1 WHERE ${s.key}=$2`,
         [row.attempt, s.id],
       );
+    }
+    if (row.subscription_id && !row.checkout_id) {
+      row.attempt = `renew-${row.subscription_id}`;
+      await tx.query(`UPDATE ${s.table} SET attempt=$1 WHERE ${s.key}=$2`, [row.attempt,s.id]);
     }
     if (!row.customer_id) {
       const customer = await client.customers.create(
@@ -236,7 +240,7 @@ export async function checkout(user: User, client = stripeClient()) {
         metadata: s.metadata,
         subscription_data: { metadata: s.metadata },
         integration_identifier:
-          "pawavet_subscription_" +
+          (s.key === "clinic_id" ? "pawavet_clinic_billing_" : "pawavet_owner_billing_") +
           Array.from(
             createHash("sha256").update(row.attempt).digest().subarray(0, 8),
             (byte) => String.fromCharCode(97 + (byte % 26)),
@@ -260,9 +264,7 @@ export async function portal(user: User, client = stripeClient()) {
   const row = (
     await (
       await db()
-    ).query<BillingRow>("SELECT * FROM clinic_billing WHERE clinic_id=$1", [
-      user.clinicId,
-    ])
+    ).query<BillingRow>(`SELECT * FROM ${s.table} WHERE ${s.key}=$1`, [s.id])
   ).rows[0];
   if (!row?.customer_id)
     throw new BillingError(
