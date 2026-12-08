@@ -14,3 +14,11 @@ If a workspace already has an .env or database, preserve it and follow the manua
 Google disabled new Firebase Studio workspaces on June 22, 2026 and will retire the service on March 22, 2027. This repository remains usable outside IDX, including a normal local editor on macOS.
 
 For real clinics, configure persistent PostgreSQL, HTTPS, secure secrets, verified backups, approved telemedicine, SMS/email and AI providers, and billing verification. Local preview does not activate those external services or create a public site. No subscription or hosted service is required by these development instructions.
+
+## Provider configuration and owner billing
+
+For an IDX preview, set PAWAVET_PREVIEW_ORIGIN to the exact trusted preview HTTPS origin before running the initial setup. For an existing .env, update APP_URL manually to the exact origin, preserving secrets and database. Do not use a wildcard origin.
+
+Run `node scripts/check-services.mjs` to identify missing variable names without printing secrets or sending requests. This is only a configuration check. Owner checkout requires STRIPE_OWNER_PRICE_ID (499 USD cents, monthly); clinic checkout retains STRIPE_PRICE_ID (25000 USD cents). Owner billing belongs to the authenticated, clinic-linked user, not the clinic or other owners. Existing owner access remains unchanged; premium benefits and standalone registration are not implemented by this change. Do not enable live checkout or advertise premium benefits until defined and verified. No emergency intake is gated on the owner subscription.
+
+Use a dedicated test account and synthetic records to verify provider replies, email/SMS delivery, authorized telemedicine access, signed Stripe webhook confirmation and cancellation. Real providers need their own credentials and verified senders. Production requires HTTPS, persistent PostgreSQL and backup/restore testing. Never commit secrets.
