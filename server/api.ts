@@ -29,6 +29,7 @@ import {
   stripeClient,
   reconcileEvent,
   requireSubscription,
+  requireOwnerSubscription,
 } from "./billing";
 
 export const api = express();
@@ -1045,6 +1046,44 @@ api.post(
     });
   }),
 );
+
+
+// Premium planning is user-authored, never a veterinary prescription.
+api.get("/api/owner/care",route(async(req,res)=>{
+ const user=(await actor(req)).profile;
+ if(user.role!=="PET_OWNER") throw new HttpError(403,"Owner account required.");
+ const database=await db();
+ const rows=await database.query("SELECT id,pet_id,title,due_date,completed FROM owner_care_tasks WHERE user_id=$1 ORDER BY due_date LIMIT 500",[user.id]);
+ return res.json({tasks:rows.rows});
+}));
+api.post("/api/owner/care",route(async(req,res)=>{
+ const user=(await actor(req)).profile;
+ if(user.role!=="PET_OWNER") throw new HttpError(403,"Owner account required.");
+ const v=z.object({petId:z.string().uuid(),title:z.string().trim().min(1).max(200),dueDate:z.iso.date()}).strict().parse(req.body);
+ const database=await db();
+ const task=await database.transaction(async tx=>{
+   await requireOwnerSubscription(user,tx);
+   const row=(await tx.query<{data:ClinicData}>("SELECT data FROM clinics WHERE id=$1 FOR UPDATE",[user.clinicId])).rows[0];
+   findPet(row.data,v.petId,user);
+   if((await tx.query("SELECT id FROM owner_care_tasks WHERE user_id=$1 LIMIT 500",[user.id])).rows.length>=500) throw new HttpError(409,"Care plan limit reached.");
+   const id=randomUUID();
+   await tx.query("INSERT INTO owner_care_tasks(id,user_id,pet_id,title,due_date) VALUES($1,$2,$3,$4,$5)",[id,user.id,v.petId,v.title,v.dueDate]);
+   return {id};
+ });
+ return res.status(201).json(task);
+}));
+api.patch("/api/owner/care/:id",route(async(req,res)=>{
+ const user=(await actor(req)).profile;
+ if(user.role!=="PET_OWNER") throw new HttpError(403,"Owner account required.");
+ const v=z.object({completed:z.boolean()}).strict().parse(req.body);
+ const database=await db();
+ const row=await database.transaction(async tx=>{
+  await requireOwnerSubscription(user,tx);
+  return (await tx.query("UPDATE owner_care_tasks SET completed=$1 WHERE id=$2 AND user_id=$3 RETURNING id",[v.completed,req.params.id,user.id])).rows[0];
+ });
+ if(!row) throw new HttpError(404,"Care task not found.");
+ return res.json(row);
+}));
 
 api.get(
   "/api/billing/status",
