@@ -110,7 +110,7 @@ export function ClinicWorkspace() {
   );
   const personal = Boolean(currentUser?.personalWorkspace);
   const tabs = personal ? ["Today","Patients","Care plan","Subscription","Support","Account"] : isPetOwner
-    ? ["Today", "Patients", "Appointments", "Urgent care", "Support", "Telemedicine", "Subscription", "Account"]
+    ? ["Today", "Patients", "Appointments", "Urgent care", "Support", "Telemedicine", "Care plan", "Subscription", "Account"]
     : [
         "Today",
         "Patients",
