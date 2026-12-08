@@ -988,7 +988,7 @@ api.post(
   "/api/billing/checkout",
   route(async (req, res) => {
     const user = (await actor(req)).profile;
-    permit(user, "clinic:settings_write");
+    if (user.role !== "PET_OWNER") permit(user, "clinic:settings_write");
     return res.json(await checkout(user));
   }),
 );
@@ -996,7 +996,7 @@ api.post(
   "/api/billing/portal",
   route(async (req, res) => {
     const user = (await actor(req)).profile;
-    permit(user, "clinic:settings_write");
+    if (user.role !== "PET_OWNER") permit(user, "clinic:settings_write");
     return res.json(await portal(user));
   }),
 );
