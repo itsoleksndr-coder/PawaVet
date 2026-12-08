@@ -56,7 +56,7 @@ export function ClinicWorkspace() {
   } = useData();
   const [tab, setTab] = useState(() =>
     new URLSearchParams(window.location.search).has("billing") &&
-    hasPermission("staff:invite")
+    (isPetOwner || hasPermission("staff:invite"))
       ? "Subscription"
       : "Today",
   );
@@ -108,7 +108,7 @@ export function ClinicWorkspace() {
     </select>
   );
   const tabs = isPetOwner
-    ? ["Today", "Patients", "Appointments", "Urgent care", "Support", "Telemedicine", "Account"]
+    ? ["Today", "Patients", "Appointments", "Urgent care", "Support", "Telemedicine", "Subscription", "Account"]
     : [
         "Today",
         "Patients",
@@ -185,7 +185,7 @@ export function ClinicWorkspace() {
             {message}
           </p>
         )}
-        {tab === "Subscription" && <SubscriptionPanel />}
+        {tab === "Subscription" && <SubscriptionPanel owner={isPetOwner} />}
         {tab === "Telemedicine" && <TelehealthPanel />}
         {tab === "Reminders" && !isPetOwner && <ReminderPanel />}
         {tab === "Support" && <SupportPanel />}
