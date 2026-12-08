@@ -360,3 +360,9 @@ export async function reconcileEvent(
     );
   });
 }
+
+export async function requireOwnerSubscription(user:User, tx:Sql) {
+ if(user.role!=="PET_OWNER") throw new BillingError(403,"Owner account required.");
+ const row=(await tx.query<BillingRow>("SELECT * FROM owner_billing WHERE user_id=$1",[user.id])).rows[0];
+ if(!entitled(row)) throw new BillingError(402,"An active $4.99 owner subscription is required for care plan changes.");
+}
