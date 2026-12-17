@@ -17,7 +17,7 @@ async function start() {
     app.use(express.static(path.resolve("dist")));
     app.get("*", (_req, res) => res.sendFile(path.resolve("dist/index.html")));
   }
-  app.listen(Number(process.env.PORT) || 3000, "0.0.0.0", () =>
+  app.listen(Number(process.env.PORT) || 3000, process.env.PAWAVET_LOCAL_PILOT === "1" ? "127.0.0.1" : "0.0.0.0", () =>
     console.log("PawaVet server ready"),
   );
   if (process.env.REMINDERS_WORKER_ENABLED === "true") {
