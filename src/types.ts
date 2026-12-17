@@ -64,6 +64,7 @@ export interface RoleConfig {
 }
 
 export interface Clinic {
+  personalWorkspace?: boolean;
   id: string;
   name: string;
   code: string;
@@ -82,6 +83,7 @@ export interface Clinic {
 }
 
 export interface User {
+  personalWorkspace?: boolean;
   id: string;
   email: string;
   name: string;

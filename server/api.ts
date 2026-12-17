@@ -19,7 +19,7 @@ import {
   type Permission,
   type AppointmentStatus,
 } from "../src/types";
-import { type ClinicData } from "../src/clinic-model";
+import { emptyData, type ClinicData } from "../src/clinic-model";
 
 import {
   BillingError,
@@ -29,6 +29,7 @@ import {
   stripeClient,
   reconcileEvent,
   requireSubscription,
+  requireOwnerSubscription,
 } from "./billing";
 
 export const api = express();
@@ -167,6 +168,60 @@ async function sessionView(user: User, rememberMe = false) {
   ]);
   return { user: { ...safeUser(user), isTwoFactorEnabled: true }, clinic: result.rows[0].profile, rememberMe };
 }
+
+// Self-service owners receive a private, non-clinical workspace; registration never attaches to a real clinic.
+const registrationRequest = z.object({email:z.email().max(254).transform(v=>v.toLowerCase())}).strict();
+const registrationConfirm = z.object({token:z.string().regex(/^[a-f0-9]{64}$/),name:z.string().trim().min(1).max(120),password:z.string().min(12).max(256)}).strict();
+async function registrationLimit(req: Request, email?: string) {
+  const keys = ["owner-signup:ip:"+(req.ip || req.socket.remoteAddress || "unknown"), ...(email?["owner-signup:email:"+email]:[])];
+  for (const key of keys) {
+    const {rows}=await (await db()).query<{attempts:number}>(`INSERT INTO login_limits(key,attempts,reset_at) VALUES($1,1,now()+interval '1 hour') ON CONFLICT(key) DO UPDATE SET attempts=CASE WHEN login_limits.reset_at<now() THEN 1 ELSE login_limits.attempts+1 END, reset_at=CASE WHEN login_limits.reset_at<now() THEN now()+interval '1 hour' ELSE login_limits.reset_at END RETURNING attempts`,[digest(key)]);
+    if(rows[0].attempts > (email && key.includes(":email:")?5:30)) throw new HttpError(429,"Too many registration requests. Try later.");
+  }
+}
+api.post("/api/auth/owner/register/request",route(async(req,res)=>{
+  const {email}=registrationRequest.parse(req.body);
+  await registrationLimit(req,email);
+  const origin=process.env.APP_URL;
+  const local=process.env.NODE_ENV!=="production" && !process.env.DATABASE_URL && !!process.env.LOCAL_DATABASE_PATH && process.env.OWNER_SIGNUP_LOCAL_TEST==="true" && /^http:\/\/localhost(?::\d+)?$/.test(origin||"") && email.endsWith(".test");
+  if(!local && (!origin?.startsWith("https://") || !process.env.RESEND_API_KEY || !process.env.PASSWORD_RESET_FROM || process.env.OWNER_SIGNUP_ENABLED!=="true" || !process.env.TERMS_URL?.startsWith("https://") || !process.env.PRIVACY_URL?.startsWith("https://"))) throw new HttpError(503,"Owner registration email is not configured.");
+  const database=await db();
+  const generic={ok:true,message:"If available, a registration link will arrive by email."};
+  if((await database.query("SELECT id FROM users WHERE email=$1",[email])).rows.length) return res.json(generic);
+  const raw=randomBytes(32).toString("hex");
+  await database.query("INSERT INTO owner_registrations(email,token_hash,expires_at) VALUES($1,$2,now()+interval '30 minutes') ON CONFLICT(email) DO UPDATE SET token_hash=EXCLUDED.token_hash,expires_at=EXCLUDED.expires_at",[email,digest(raw)]);
+  if(local) return res.json({...generic,localTestToken:raw});
+  const url=new URL(origin!); url.pathname="/";url.search="";url.hash=new URLSearchParams({ownerRegister:raw}).toString();
+  try {
+    const sent=await fetch("https://api.resend.com/emails",{method:"POST",headers:{Authorization:"Bearer "+process.env.RESEND_API_KEY,"Content-Type":"application/json"},body:JSON.stringify({from:process.env.PASSWORD_RESET_FROM,to:[email],subject:"Create your PawaVet owner account",text:"Confirm your email and create your account within 30 minutes: "+url.toString()}),signal:AbortSignal.timeout(10000)});
+    if(!sent.ok) throw new Error("Delivery rejected");
+  } catch {
+    await database.query("DELETE FROM owner_registrations WHERE email=$1 AND token_hash=$2",[email,digest(raw)]);
+    throw new HttpError(503,"Registration email could not be sent. Try again later.");
+  }
+  return res.json(generic);
+}));
+api.post("/api/auth/owner/register/confirm",route(async(req,res)=>{
+  const values=registrationConfirm.parse(req.body);
+  await registrationLimit(req);
+  const database=await db();
+  const hash=await hashPassword(values.password);
+  await database.transaction(async(tx)=>{
+    const pending=(await tx.query<{email:string}>("SELECT email FROM owner_registrations WHERE token_hash=$1 AND expires_at>now() FOR UPDATE",[digest(values.token)])).rows[0];
+    if(!pending) throw new HttpError(400,"Invalid or expired registration link.");
+    if((await tx.query("SELECT id FROM users WHERE email=$1",[pending.email])).rows.length) throw new HttpError(409,"Account already exists. Sign in or recover your password.");
+    const id=randomUUID(), ownerId=randomUUID(), now=new Date().toISOString();
+    const clinic:Clinic={id,name:"Personal pet workspace",code:id.slice(0,8),address:"",city:"",state:"Puerto Rico",zip:"",phone:"",email:pending.email,licenseNumber:"",subscriptionPlan:"Starter",autoLockTimeoutMinutes:15,twoFactorRequired:true,isActive:true,createdAt:now,personalWorkspace:true};
+    const user:User={id:randomUUID(),email:pending.email,name:values.name,role:"PET_OWNER",clinicId:id,ownerId,status:"Active",isTwoFactorEnabled:false,createdAt:now,personalWorkspace:true};
+    const data=emptyData();
+    data.petOwners.push({id:ownerId,clinicId:id,name:values.name,email:pending.email,phone:"",address:"",emergencyContact:"",totalPets:0,registeredAt:now,balanceDue:0,emailReminderConsent:false,smsReminderConsent:false});
+    await tx.query("INSERT INTO clinics(id,profile,data) VALUES($1,$2,$3)",[id,JSON.stringify(clinic),JSON.stringify(data)]);
+    await tx.query("INSERT INTO users(id,email,password_hash,clinic_id,profile) VALUES($1,$2,$3,$4,$5)",[user.id,user.email,hash,id,JSON.stringify(user)]);
+    await tx.query("DELETE FROM owner_registrations WHERE token_hash=$1",[digest(values.token)]);
+  });
+  return res.status(201).json({ok:true});
+}));
+
 api.post(
   "/api/auth/login",
   route(async (req, res) => {
@@ -469,7 +524,8 @@ async function mutate(
       ...result.rows[0].data,
       telehealthSessions: result.rows[0].data.telehealthSessions || [],
     };
-    await requireSubscription(user.clinicId!, tx);
+    if (!user.personalWorkspace) await requireSubscription(user.clinicId!, tx);
+    else if (action !== "PERSONAL_PET_CREATED") throw new HttpError(403,"This personal workspace is not connected to a veterinary clinic.");
     const value = await fn(data, user, tx);
     data.auditLogs.unshift({
       id: randomUUID(),
@@ -614,6 +670,19 @@ api.get(
     return res.json({ reminders: records.rows });
   }),
 );
+api.post("/api/owner/pets",route(async(req,res)=>{
+  const value=await mutate(req,"PERSONAL_PET_CREATED",(data,user)=>{
+    if(user.role!=="PET_OWNER"||!user.personalWorkspace) throw new HttpError(403,"Personal owner account required.");
+    const v=input.petInput.pick({name:true,species:true,breed:true}).parse(req.body);
+    const owner=data.petOwners.find(o=>o.id===user.ownerId);
+    if(!owner) throw new HttpError(404,"Owner not found.");
+    if(data.pets.length>=100) throw new HttpError(409,"Pet limit reached.");
+    const pet={...input.petInput.parse({...v,ownerId:owner.id}),id:randomUUID(),clinicId:user.clinicId!,ownerName:owner.name};
+    data.pets.push(pet);owner.totalPets++;
+    return pet;
+  });
+  return res.status(201).json(value);
+}));
 api.post(
   "/api/pets",
   route(async (req, res) =>
@@ -978,6 +1047,44 @@ api.post(
   }),
 );
 
+
+// Premium planning is user-authored, never a veterinary prescription.
+api.get("/api/owner/care",route(async(req,res)=>{
+ const user=(await actor(req)).profile;
+ if(user.role!=="PET_OWNER") throw new HttpError(403,"Owner account required.");
+ const database=await db();
+ const rows=await database.query("SELECT id,pet_id,title,due_date,completed FROM owner_care_tasks WHERE user_id=$1 ORDER BY due_date LIMIT 500",[user.id]);
+ return res.json({tasks:rows.rows});
+}));
+api.post("/api/owner/care",route(async(req,res)=>{
+ const user=(await actor(req)).profile;
+ if(user.role!=="PET_OWNER") throw new HttpError(403,"Owner account required.");
+ const v=z.object({petId:z.string().uuid(),title:z.string().trim().min(1).max(200),dueDate:z.iso.date()}).strict().parse(req.body);
+ const database=await db();
+ const task=await database.transaction(async tx=>{
+   await requireOwnerSubscription(user,tx);
+   const row=(await tx.query<{data:ClinicData}>("SELECT data FROM clinics WHERE id=$1 FOR UPDATE",[user.clinicId])).rows[0];
+   findPet(row.data,v.petId,user);
+   if((await tx.query("SELECT id FROM owner_care_tasks WHERE user_id=$1 LIMIT 500",[user.id])).rows.length>=500) throw new HttpError(409,"Care plan limit reached.");
+   const id=randomUUID();
+   await tx.query("INSERT INTO owner_care_tasks(id,user_id,pet_id,title,due_date) VALUES($1,$2,$3,$4,$5)",[id,user.id,v.petId,v.title,v.dueDate]);
+   return {id};
+ });
+ return res.status(201).json(task);
+}));
+api.patch("/api/owner/care/:id",route(async(req,res)=>{
+ const user=(await actor(req)).profile;
+ if(user.role!=="PET_OWNER") throw new HttpError(403,"Owner account required.");
+ const v=z.object({completed:z.boolean()}).strict().parse(req.body);
+ const database=await db();
+ const row=await database.transaction(async tx=>{
+  await requireOwnerSubscription(user,tx);
+  return (await tx.query("UPDATE owner_care_tasks SET completed=$1 WHERE id=$2 AND user_id=$3 RETURNING id",[v.completed,req.params.id,user.id])).rows[0];
+ });
+ if(!row) throw new HttpError(404,"Care task not found.");
+ return res.json(row);
+}));
+
 api.get(
   "/api/billing/status",
   route(async (req, res) =>
@@ -988,7 +1095,7 @@ api.post(
   "/api/billing/checkout",
   route(async (req, res) => {
     const user = (await actor(req)).profile;
-    permit(user, "clinic:settings_write");
+    if (user.role !== "PET_OWNER") permit(user, "clinic:settings_write");
     return res.json(await checkout(user));
   }),
 );
@@ -996,7 +1103,7 @@ api.post(
   "/api/billing/portal",
   route(async (req, res) => {
     const user = (await actor(req)).profile;
-    permit(user, "clinic:settings_write");
+    if (user.role !== "PET_OWNER") permit(user, "clinic:settings_write");
     return res.json(await portal(user));
   }),
 );

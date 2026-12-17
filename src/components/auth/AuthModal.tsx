@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import { useAuth } from "../../context/AuthContext";
 import { request } from "../../api-client";
 
-type View = "login" | "request" | "reset";
+type View = "login" | "request" | "reset" | "register" | "confirm";
 export function AuthModal({
   isOpen,
   onClose,
@@ -12,12 +12,14 @@ export function AuthModal({
   defaultTab?: string;
 }) {
   const { login } = useAuth();
+  const [registerToken,setRegisterToken] = useState(() => { const value=new URLSearchParams(window.location.hash.slice(1)).get("ownerRegister") || ""; if(value)window.history.replaceState({},"",window.location.pathname); return value; });
+  const [name,setName] = useState("");
   const [resetToken] = useState(() => {
     const value = new URLSearchParams(window.location.hash.slice(1)).get("reset") || new URLSearchParams(window.location.search).get("reset") || "";
     if (value) window.history.replaceState({}, "", window.location.pathname);
     return value;
   });
-  const [view, setView] = useState<View>(resetToken ? "reset" : "login");
+  const [view, setView] = useState<View>(registerToken ? "confirm" : resetToken ? "reset" : "login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -40,6 +42,18 @@ export function AuthModal({
           setError("");
           setMessage("");
           try {
+            if (view === "register") {
+              const result = await request<{localTestToken?:string}>("/api/auth/owner/register/request","POST",{email});
+              if(result.localTestToken){setRegisterToken(result.localTestToken);setView("confirm");setMessage("Local synthetic registration only.");}
+              else setMessage("If available, check your inbox for the registration link.");
+              return;
+            }
+            if(view==="confirm"){
+              await request("/api/auth/owner/register/confirm","POST",{token:registerToken,name,password:newPassword});
+              window.history.replaceState({},"",window.location.pathname);
+              setRegisterToken("");setNewPassword("");setView("login");setMessage("Account created. Sign in and enroll your authenticator.");
+              return;
+            }
             if (view === "request") {
               await request("/api/auth/recovery/request", "POST", { email });
               setMessage("If the account exists, a reset link will arrive by email.");
@@ -71,11 +85,11 @@ export function AuthModal({
         }}
       >
         <p className="text-teal-400 font-bold">PawaVet · Puerto Rico</p>
-        <h1 className="text-2xl font-bold">{view === "login" ? "Sign in to your clinic" : view === "request" ? "Reset your password" : "Choose a new password"}</h1>
+        <h1 className="text-2xl font-bold">{view === "login" ? "Sign in to your clinic" : view === "register" ? "Create pet-owner account" : view === "confirm" ? "Complete your registration" : view === "request" ? "Reset your password" : "Choose a new password"}</h1>
         <p className="text-sm text-slate-400">
-          {view === "login" ? (step === "password" ? "Use the account provisioned by your clinic administrator." : "Every account needs an authenticator code.") : view === "request" ? "Enter your account email to request a one-time link valid for 30 minutes." : "This link can be used only once and expires after 30 minutes."}
+          {view === "login" ? (step === "password" ? "Sign in with your clinic or personal owner account." : "Every account needs an authenticator code.") : view === "request" ? "Enter your account email to request a one-time link valid for 30 minutes." : view === "register" ? "Create your own private pet workspace. No clinic approval required." : "This link can be used only once and expires after 30 minutes."}
         </p>
-        {view !== "reset" && step === "password" && <label className="block">
+        {view !== "reset" && view !== "confirm" && step === "password" && <label className="block">
           Email
           <input
             aria-label="Email"
@@ -99,7 +113,8 @@ export function AuthModal({
             className="block w-full mt-2 p-3 rounded-xl bg-slate-950 border border-slate-700"
           />
         </label>}
-        {view === "reset" && <label className="block">
+        {view === "confirm" && <label className="block">Full name<input aria-label="Full name" required maxLength={120} value={name} onChange={e=>setName(e.target.value)} className="block w-full mt-2 p-3 rounded-xl bg-slate-950 border border-slate-700" /></label>}
+        {(view === "reset" || view === "confirm") && <label className="block">
           New password
           <input aria-label="New password" type="password" autoComplete="new-password" minLength={12} maxLength={256} required value={newPassword} onChange={(e) => setNewPassword(e.target.value)} className="block w-full mt-2 p-3 rounded-xl bg-slate-950 border border-slate-700" />
         </label>}
@@ -120,7 +135,7 @@ export function AuthModal({
             <button type="button" className="text-sm text-teal-300 underline" onClick={() => { setStep("password"); setCode(""); setSecret(""); setRecovery([]); setError(""); }}>Use a different account</button>
           </div>
         )}
-        {step === "password" && (
+        {view === "login" && step === "password" && (
           <label className="flex items-center gap-2 text-sm text-slate-300">
             <input aria-label="Remember me for 30 days" type="checkbox" checked={rememberMe} onChange={(e) => setRememberMe(e.target.checked)} />
             Recuérdame en este dispositivo durante 30 días
@@ -136,9 +151,10 @@ export function AuthModal({
           disabled={busy}
           className="w-full p-3 rounded-xl bg-teal-600 font-bold disabled:opacity-50"
         >
-          {busy ? "Working…" : view === "login" ? (step === "verify" ? "Verify and sign in" : "Sign in") : view === "request" ? "Email reset link" : "Update password"}
+          {busy ? "Working…" : view === "login" ? (step === "verify" ? "Verify and sign in" : "Sign in") : view === "request" ? "Email reset link" : view === "register" ? "Email registration link" : view === "confirm" ? "Create account" : "Update password"}
         </button>
         {view !== "reset" && step === "password" && <button type="button" className="block text-sm underline text-teal-300" onClick={() => { setError(""); setMessage(""); setView(view === "login" ? "request" : "login"); }}>{view === "login" ? "Forgot password?" : "Back to sign in"}</button>}
+        {view === "login" && step === "password" && <button type="button" className="block text-sm underline text-teal-300" onClick={()=>{setView("register");setError("");setMessage("");}}>Create a pet-owner account</button>}
       </form>
     </main>
   );

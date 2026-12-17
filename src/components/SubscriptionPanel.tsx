@@ -14,7 +14,7 @@ interface Status {
   hasCustomer: boolean;
   enforced: boolean;
 }
-export function SubscriptionPanel() {
+export function SubscriptionPanel({ owner = false }: { owner?: boolean }) {
   const [status, setStatus] = useState<Status | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -48,17 +48,15 @@ export function SubscriptionPanel() {
   }
   return (
     <section className="p-6 bg-slate-900 border border-slate-700 rounded-2xl space-y-4">
-      <h2 className="text-2xl font-bold">Clinic subscription</h2>
+      <h2 className="text-2xl font-bold">{owner ? "Pet owner subscription" : "Clinic subscription"}</h2>
       <p className="text-3xl font-bold">
-        $250 <span className="text-base font-normal">USD / clinic / month</span>
+        ${owner ? "4.99" : "250"} <span className="text-base font-normal">USD / {owner ? "owner" : "clinic"} / month</span>
       </p>
       <p>
-        Staff access, patient records, appointments and staff-reviewed urgent
-        intake. Renews monthly until cancelled through Manage subscription.
+        {owner ? "PawaVet Plus: personal care calendar for each pet, track completed tasks and organize wellness dates. " : "Staff access, patient records, appointments and staff-reviewed urgent intake. "}Renews monthly until cancelled through Manage subscription.
       </p>
       <p className="text-sm text-slate-400">
-        Email delivery, AI assistance, telemedicine and collection of patient
-        payments are not included in this release.
+        {owner ? "Veterinary visits, emergency treatment, telemedicine consultations and automatic message delivery are not included in the price. Basic pet profiles remain free." : "Email delivery, AI assistance, telemedicine and collection of patient payments are not included in this release."}
       </p>
       {error && (
         <p role="alert" className="text-rose-300">
@@ -113,7 +111,7 @@ export function SubscriptionPanel() {
                 className="bg-teal-600 rounded-lg px-4 py-2 disabled:opacity-50"
               >
                 {status.mode === "live"
-                  ? "Subscribe for $250/month"
+                  ? `Subscribe for ${status.price}/month`
                   : "Open test checkout"}
               </button>
             )}

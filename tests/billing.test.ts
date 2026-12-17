@@ -272,3 +272,68 @@ test("unknown clinic and unsigned customer metadata cannot grant access", async 
     0,
   );
 });
+
+test("owner checkout and portal are separate from clinic billing", async () => {
+  process.env.STRIPE_OWNER_PRICE_ID = "price_owner";
+  const owner: User = { ...admin, id:randomUUID(), ownerId:randomUUID(), role:"PET_OWNER", email:"owner@example.test" };
+  const second: User = { ...owner, id:randomUUID(), email:"second@example.test" };
+  for (const account of [owner, second]) await (await db()).query("INSERT INTO users(id,email,password_hash,clinic_id,profile) VALUES($1,$2,$3,$4,$5)", [account.id,account.email,"unused",clinicId,JSON.stringify(account)]);
+  const ownerSub = { ...current, id:"sub_owner", customer:"cus_owner", metadata:{ownerUserId:owner.id,clinicId}, status:"active", items:{data:[{price:{id:"price_owner"},quantity:1,current_period_end:Math.floor(Date.now()/1000)+3600}]} };
+  const ownerGateway = {
+    prices:{retrieve:async()=>({active:true,currency:"usd",unit_amount:499,recurring:{interval:"month",interval_count:1},livemode:false})},
+    customers:{create:async()=>({id:"cus_owner"})},
+    checkout:{sessions:{create:async(params:Stripe.Checkout.SessionCreateParams)=>{assert.equal(params.line_items?.[0].price,"price_owner"); assert.equal(params.metadata?.ownerUserId,owner.id); return {id:"cs_owner",url:"https://checkout.stripe.com/owner",expires_at:123};}}},
+    subscriptions:{retrieve:async()=>ownerSub},
+    billingPortal:{sessions:{create:async(params:Stripe.BillingPortal.SessionCreateParams)=>{assert.equal(params.customer,"cus_owner");return {url:"https://billing.stripe.com/owner"};}}}
+  } as unknown as Stripe;
+  const { billingStatus } = await import("../server/billing");
+  assert.equal((await billingStatus(owner)).price,4.99);
+  assert.equal((await billingStatus(admin)).price,250);
+  await checkout(owner,ownerGateway);
+  assert.equal((await billingStatus(owner)).active,false);
+  await reconcileEvent({id:"evt_owner_paid",type:"customer.subscription.updated",livemode:false,data:{object:ownerSub}} as unknown as Stripe.Event,ownerGateway);
+  assert.equal((await billingStatus(owner)).active,true);
+  assert.equal((await billingStatus(second)).active,false);
+  assert.equal((await portal(owner,ownerGateway)).url,"https://billing.stripe.com/owner");
+  await assert.rejects(()=>portal(second,ownerGateway),BillingError);
+});
+
+test("autonomous owner signup uses one-time token, MFA and isolated personal pets",async()=>{
+ process.env.OWNER_SIGNUP_LOCAL_TEST="true";
+ process.env.APP_URL="http://localhost:4317";
+ process.env.NODE_ENV="test";
+ process.env.MFA_ENCRYPTION_KEY=Buffer.alloc(32,7).toString("base64");
+ const {api}=await import("../server/api");
+ const {totpCode}=await import("../server/mfa");
+ const server=api.listen(0,"127.0.0.1");
+ await new Promise<void>(resolve=>server.once("listening",resolve));
+ const addr=server.address();
+ if(!addr||typeof addr==="string") throw new Error("Missing test server");
+ const base="http://127.0.0.1:"+addr.port;
+ const post=(path:string,data:unknown,cookie="")=>fetch(base+path,{method:"POST",headers:{"Content-Type":"application/json","X-PawaVet-Request":"1",cookie},body:JSON.stringify(data)});
+ try{
+  const email="independent-owner@example.test",password="synthetic-long-password";
+  const request=await post("/api/auth/owner/register/request",{email});
+  assert.equal(request.status,200);
+  const {localTestToken:token}=await request.json() as {localTestToken:string};
+  assert.ok(token);
+  const data={token,name:"Synthetic owner",password};
+  assert.equal((await post("/api/auth/owner/register/confirm",data)).status,201);
+  assert.equal((await post("/api/auth/owner/register/confirm",data)).status,400);
+  const challenge=await post("/api/auth/login",{email,password});
+  const challengeData=await challenge.json() as {enrollmentSecret:string};
+  assert.ok(challengeData.enrollmentSecret);
+  assert.equal((await post("/api/owner/pets",{name:"Cat",species:"cat"})).status,401);
+  const verified=await post("/api/auth/login",{email,password,totpCode:totpCode(challengeData.enrollmentSecret)});
+  assert.equal(verified.status,200);
+  const cookie=verified.headers.get("set-cookie")!.split(";")[0];
+  const pet=await post("/api/owner/pets",{name:"Cat",species:"cat",breed:""},cookie);
+  assert.equal(pet.status,201);
+  const created=await pet.json() as {id:string};
+  assert.equal((await post("/api/owner/care",{petId:created.id,title:"Wellness",dueDate:"2027-01-01"},cookie)).status,402);
+  const own=await fetch(base+"/api/clinic",{headers:{cookie}});
+  const snapshot=await own.json() as {pets:unknown[];staffMembers:unknown[]};
+  assert.equal(snapshot.pets.length,1);assert.equal(snapshot.staffMembers.length,0);
+  assert.equal((await post("/api/urgent-intakes",{petId:created.id,concern:"test"},cookie)).status>=400,true);
+ }finally{await new Promise<void>(resolve=>server.close(()=>resolve()));}
+});
