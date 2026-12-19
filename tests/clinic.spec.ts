@@ -391,7 +391,9 @@ test("remember me creates a revocable 30-day cookie only after MFA; AI requires 
     data: { email: accounts[0].email, password: accounts[0].password, rememberMe: true },
   });
   expect(challenge.status()).toBe(200);
-  expect((await challenge.json()).requires2FA).toBe(true);
+  const challengeData = await challenge.json();
+  expect(challengeData.requires2FA).toBe(true);
+  if (challengeData.enrollmentSecret) secrets.set(accounts[0].email, challengeData.enrollmentSecret);
   expect((await api.get("/api/clinic")).status()).toBe(401);
   const verified = await api.post("/api/auth/login", {
     data: { email: accounts[0].email, password: accounts[0].password, rememberMe: true, totpCode: totpCode(secrets.get(accounts[0].email)!) },
@@ -403,6 +405,10 @@ test("remember me creates a revocable 30-day cookie only after MFA; AI requires 
   });
   expect(unavailable.status()).toBe(503);
   expect((await unavailable.json()).error).toContain("IA");
+  // The signed-in test account is a clinic administrator, not a veterinarian.
+  expect((await api.post("/api/support/chat", {
+    data: { agent: "research", message: "Review a general research method" },
+  })).status()).toBe(403);
   const unauth = await requests.newContext({ baseURL, extraHTTPHeaders: headers });
   expect((await unauth.post("/api/support/chat", {
     data: { agent: "billing", message: "Need help" },
