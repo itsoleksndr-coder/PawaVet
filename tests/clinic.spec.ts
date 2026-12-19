@@ -391,7 +391,9 @@ test("remember me creates a revocable 30-day cookie only after MFA; AI requires 
     data: { email: accounts[0].email, password: accounts[0].password, rememberMe: true },
   });
   expect(challenge.status()).toBe(200);
-  expect((await challenge.json()).requires2FA).toBe(true);
+  const challengeData = await challenge.json();
+  expect(challengeData.requires2FA).toBe(true);
+  if (challengeData.enrollmentSecret) secrets.set(accounts[0].email, challengeData.enrollmentSecret);
   expect((await api.get("/api/clinic")).status()).toBe(401);
   const verified = await api.post("/api/auth/login", {
     data: { email: accounts[0].email, password: accounts[0].password, rememberMe: true, totpCode: totpCode(secrets.get(accounts[0].email)!) },
