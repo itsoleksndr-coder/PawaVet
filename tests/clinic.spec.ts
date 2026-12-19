@@ -403,6 +403,10 @@ test("remember me creates a revocable 30-day cookie only after MFA; AI requires 
   });
   expect(unavailable.status()).toBe(503);
   expect((await unavailable.json()).error).toContain("IA");
+  // The signed-in test account is a clinic administrator, not a veterinarian.
+  expect((await api.post("/api/support/chat", {
+    data: { agent: "research", message: "Review a general research method" },
+  })).status()).toBe(403);
   const unauth = await requests.newContext({ baseURL, extraHTTPHeaders: headers });
   expect((await unauth.post("/api/support/chat", {
     data: { agent: "billing", message: "Need help" },

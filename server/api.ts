@@ -9,7 +9,7 @@ import { db, type Sql } from "./db";
 import { digest, hashPassword, verifyPassword } from "./security";
 import { newTotpSecret, encryptTotp, decryptTotp, verifyTotp, recoveryCodes } from "./mfa";
 import { queueAppointmentReminders, cancelAppointmentReminders, updateOwnerReminders } from "./reminders";
-import { supportRequest, supportAnswer } from "./support";
+import { supportRequest, supportAnswer, canUseSupportAgent } from "./support";
 import { getSecuritySnapshot, triageSecurityFindings } from "./cyber-agent";
 import * as input from "./validation";
 import {
@@ -901,9 +901,11 @@ api.post(
 api.post(
   "/api/support/chat",
   route(async (req, res) => {
-    // All four support specialties use real model responses, not mock content.
+    // Support specialties use model responses; research is limited to veterinarians.
     const user = (await actor(req)).profile;
     const message = supportRequest.parse(req.body);
+    if (!canUseSupportAgent(message.agent, user.role))
+      throw new HttpError(403, "La investigación científica está reservada para veterinarios.");
     if (!process.env.OPENAI_API_KEY)
       return res.status(503).json({ error: "Soporte de IA pendiente de configuración del proveedor." });
     const database = await db();
